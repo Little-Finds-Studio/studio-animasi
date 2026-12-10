@@ -1,0 +1,90 @@
+<!doctype html><html lang="id"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Little Finds Animator</title>
+<style>
+body{margin:0;font:14px system-ui;background:#f5f6fa;color:#202436}header,.bar{display:flex;gap:8px;flex-wrap:wrap;align-items:center;padding:8px 12px}
+main{display:grid;grid-template-columns:240px 1fr 260px;gap:12px;padding:0 12px 12px}@media(max-width:900px){main{grid-template-columns:1fr}}
+section{background:#fff;border:1px solid #e6e8ef;border-radius:10px;padding:10px;min-width:0}canvas{display:block;max-width:100%;max-height:62vh;margin:auto;background:#000}
+button,input,select{font:inherit;padding:5px}label{display:flex;justify-content:space-between;gap:6px;margin:5px 0}label input,label select{width:130px}
+.l{display:block;width:100%;text-align:left;margin:3px 0}.on{background:#6957d9;color:#fff}#time{flex:1}
+</style>
+<header><a href="index.html">Dashboard</a><b>Animator</b>
+<select id="aspect"><option value="16:9">YouTube 16:9</option><option value="9:16">Shorts 9:16</option></select>
+Durasi <input id="dur" type="number" min="1" max="60" style="width:60px"> detik
+<label>Fade <input id="fade" type="checkbox" style="width:auto"></label>
+<button id="mp4">Ekspor MP4</button><button id="bak">Backup</button><label>Pulihkan <input id="res" type="file" accept=".json"></label><button id="undo">Versi simpan sebelumnya</button><span id="msg"></span></header>
+<main><section><b>Layer</b><div id="layers"></div>
+<label>Tambah gambar<input id="img" type="file" accept="image/*" multiple></label>
+<b>Audio</b><div id="tracks"></div><label>Dialog<input type="file" accept="audio/*" data-a="dialog"></label><label>Musik<input type="file" accept="audio/*" data-a="musik"></label><label>SFX<input type="file" accept="audio/*" data-a="sfx"></label>
+<b>Watermark</b><label>Teks<input id="wm"></label><label>Logo PNG<input id="logo" type="file" accept="image/png"></label></section>
+<section><canvas id="cv"></canvas><div class="bar"><button id="play">Putar</button><input id="time" type="range" min="0" step="0.01" value="0"><span id="tv"></span></div></section>
+<section id="props"></section></main>
+<script type="module">
+const $=i=>document.getElementById(i),cv=$('cv'),g=cv.getContext('2d');
+const fresh=()=>({aspect:'16:9',dur:8,fade:true,wm:'@littlefindsbylia',logo:null,cam:{keys:[{t:0,x:50,y:50,s:1,r:0,o:1,e:'inout'}]},layers:[],tracks:[]});
+let P=fresh(),sel=P.cam,T=0,playing=false,env=[];const bmp=new Map();
+const db=await new Promise((ok,no)=>{const q=indexedDB.open('lfs_animator',1);q.onupgradeneeded=()=>q.result.createObjectStore('p');q.onsuccess=()=>ok(q.result);q.onerror=()=>no(q.error)});
+const idb=(k,v)=>new Promise((ok,no)=>{const s=db.transaction('p',v?'readwrite':'readonly').objectStore('p'),q=v?s.put(v,k):s.get(k);q.onsuccess=()=>ok(q.result);q.onerror=()=>no(q.error)});
+let timer,backedUp=false;const save=()=>{clearTimeout(timer);timer=setTimeout(async()=>{if(!backedUp){const o=await idb('now');if(o)await idb('prev',o);backedUp=true}await idb('now',P);$('msg').textContent='Tersimpan'},400)};
+const ease={linear:u=>u,in:u=>u*u,out:u=>u*(2-u),inout:u=>u<.5?2*u*u:1-2*(1-u)**2,hold:()=>0};
+function at(o,t){const k=o.keys;let i=k.findLastIndex(a=>a.t<=t);if(i<0)return k[0];const a=k[i],b=k[i+1];if(!b)return a;const u=ease[a.e]((t-a.t)/(b.t-a.t)),r={};for(const n of ['x','y','s','r','o'])r[n]=a[n]+(b[n]-a[n])*u;return r}
+async function load(){for(const b of [P.logo,...P.layers.map(l=>l.blob)])if(b&&!bmp.has(b))bmp.set(b,await createImageBitmap(b));
+ env=[];const ac=new AudioContext();for(const a of P.tracks.filter(a=>a.kind==='dialog')){const buf=await ac.decodeAudioData(await a.blob.arrayBuffer()),d=buf.getChannelData(0),n=buf.sampleRate/50|0,v=[];for(let i=0;i<d.length;i+=n){let s=0;for(let j=i;j<i+n&&j<d.length;j++)s+=d[j]*d[j];v.push(Math.sqrt(s/n))}env.push({a,v})}ac.close()}
+const amp=t=>Math.min(1,Math.max(0,...env.map(e=>(e.v[Math.floor((t-e.a.start)*50)]||0)*6)));
+function place(l,t,W,H){const p=P.layers.find(x=>x.id===l.parent),k=at(l,t);if(p){place(p,t,W,H);g.translate(k.x,k.y)}else g.translate(k.x/100*W,k.y/100*H);g.rotate(k.r*Math.PI/180);g.scale(k.s,k.s)}
+function draw(t){const [W,H]=P.aspect==='16:9'?[1280,720]:[720,1280];if(cv.width!==W){cv.width=W;cv.height=H}
+ g.setTransform(1,0,0,1,0,0);g.globalAlpha=1;g.fillStyle='#000';g.fillRect(0,0,W,H);const c=at(P.cam,t);
+ for(const l of P.layers){const im=bmp.get(l.blob);if(!im)continue;g.save();g.translate(W/2,H/2);g.scale(c.s,c.s);g.rotate(c.r*Math.PI/180);g.translate(-c.x/100*W,-c.y/100*H);
+  place(l,t,W,H);g.globalAlpha=at(l,t).o;let w=im.width,h=im.height;if(l.kind==='bg'){const f=Math.max(W/w,H/h);w*=f;h*=f}
+  if(l.kind==='mouth')g.scale(1,.2+amp(t)*1.3);g.drawImage(im,-l.px*w,-l.py*h,w,h);g.restore()}
+ g.globalAlpha=.8;g.font='26px system-ui';g.fillStyle='#fff';g.textAlign='right';g.shadowColor='#000';g.shadowBlur=4;g.fillText(P.wm,W-28,H-28);
+ const lg=bmp.get(P.logo);if(lg){const h=64,w=lg.width*h/lg.height;g.drawImage(lg,W-28-w,H-62-h,w,h)}g.shadowBlur=0;
+ if(P.fade){g.globalAlpha=Math.max(0,1-t/.5,1-(P.dur-t)/.5);g.fillStyle='#000';g.fillRect(0,0,W,H)}g.globalAlpha=1}
+function seek(t){T=t;$('time').value=t;$('tv').textContent=t.toFixed(2)+' s';draw(t)}
+const el=(tag,props,par)=>{const e=Object.assign(document.createElement(tag),props);par?.append(e);return e};
+function field(label,val,set,opts){const L=el('label',{textContent:label},$('props')),i=el(opts?'select':'input',{},L);if(opts)opts.forEach(([v,n])=>el('option',{value:v,textContent:n},i));else i.type=typeof val==='number'?'number':'text',i.step='any';i.value=val;i.onchange=()=>{set(typeof val==='number'?+i.value:i.value);save();ui()}}
+function key(){const t=Math.round(T*100)/100;let k=sel.keys.find(a=>Math.abs(a.t-t)<.02);if(!k){k={...at(sel,t),t,e:sel.keys.findLast(a=>a.t<=t)?.e||'inout'};sel.keys.push(k);sel.keys.sort((a,b)=>a.t-b.t)}return k}
+const btn=(text,fn,par=$('props'),cls='')=>el('button',{textContent:text,onclick:fn,className:cls},par);
+function ui(){$('aspect').value=P.aspect;$('dur').value=P.dur;$('time').max=P.dur;$('fade').checked=P.fade;$('wm').value=P.wm;
+ $('layers').textContent='';[P.cam,...P.layers].forEach(l=>btn(l===P.cam?'Kamera':l.name,()=>{sel=l;ui()},$('layers'),'l'+(l===sel?' on':'')));
+ $('tracks').textContent='';P.tracks.forEach(a=>{const L=el('label',{textContent:a.kind+' mulai (s)'},$('tracks'));el('input',{type:'number',value:a.start,step:.1,min:0,onchange:e=>{a.start=Math.max(0,+e.target.value);save()}},L);btn('Hapus',()=>{P.tracks.splice(P.tracks.indexOf(a),1);save();load().then(ui)},L)});
+ $('props').textContent='';const k=at(sel,T),cam=sel===P.cam;
+ if(!cam){field('Nama',sel.name,v=>sel.name=v);field('Jenis',sel.kind,v=>sel.kind=v,[['char','Karakter / bagian'],['bg','Background'],['mouth','Mulut (lip sync)']]);
+  const under=l=>l&&(l===sel||under(P.layers.find(x=>x.id===l.parent)));
+  field('Induk (bone)',sel.parent,v=>{sel.parent=v;const child=!!v;sel.keys.forEach(a=>{a.x=child?0:50;a.y=child?0:50;a.s=1})},[['','Tidak ada'],...P.layers.filter(l=>!under(l)).map(l=>[l.id,l.name])]);
+  field('Pivot X (0..1)',sel.px,v=>sel.px=v);field('Pivot Y (0..1)',sel.py,v=>sel.py=v)}
+ el('p',{textContent:'Keyframe pada '+T.toFixed(2)+' s'},$('props'));
+ for(const [n,l] of [['x',sel.parent?'X (px)':'X (%)'],['y',sel.parent?'Y (px)':'Y (%)'],['s',cam?'Zoom':'Skala'],['r','Rotasi'],...(cam?[]:[['o','Opasitas']])])field(l,+k[n].toFixed(3),v=>key()[n]=v);
+ field('Easing',sel.keys.findLast(a=>a.t<=T)?.e||'inout',v=>key().e=v,[['linear','Linear'],['in','Ease in'],['out','Ease out'],['inout','Ease in out'],['hold','Tahan (ganti ekspresi)']]);
+ sel.keys.forEach(a=>btn(a.t+' s',()=>{seek(a.t);ui()}));
+ btn('Hapus keyframe ini',()=>{if(sel.keys.length>1)sel.keys=sel.keys.filter(a=>Math.abs(a.t-T)>=.02);save();ui()});
+ if(!cam){const move=d=>{const i=P.layers.indexOf(sel),j=i+d;if(P.layers[j]){[P.layers[i],P.layers[j]]=[P.layers[j],sel];save();ui()}};btn('Ke belakang',()=>move(-1));btn('Ke depan',()=>move(1));
+  btn('Hapus layer',()=>{P.layers.forEach(l=>{if(l.parent===sel.id){l.parent='';l.keys.forEach(a=>{a.x=a.y=50})}});P.layers.splice(P.layers.indexOf(sel),1);sel=P.cam;save();ui()})}
+ draw(T)}
+$('img').onchange=async e=>{for(const f of e.target.files){const im=await createImageBitmap(f);bmp.set(f,im);P.layers.push(sel={id:crypto.randomUUID(),name:f.name,kind:'char',blob:f,parent:'',px:.5,py:.5,keys:[{t:0,x:50,y:50,s:Math.min(1,500/im.height),r:0,o:1,e:'inout'}]})}e.target.value='';save();ui()};
+document.querySelectorAll('[data-a]').forEach(i=>i.onchange=async()=>{if(!i.files[0])return;P.tracks.push({kind:i.dataset.a,blob:i.files[0],start:T});i.value='';await load();save();ui()});
+$('logo').onchange=async e=>{P.logo=e.target.files[0]||null;await load();save();ui()};
+for(const [id,get] of [['aspect',e=>e.value],['dur',e=>Math.min(60,Math.max(1,+e.value))],['fade',e=>e.checked],['wm',e=>e.value]])$(id).onchange=e=>{P[id]=get(e.target);save();seek(Math.min(T,P.dur));ui()};
+$('time').oninput=e=>seek(+e.target.value);$('time').onchange=ui;
+let sounds=[];const stop=()=>{playing=false;sounds.forEach(s=>{clearTimeout(s.w);s.a.pause();URL.revokeObjectURL(s.a.src)});sounds=[];$('play').textContent='Putar';ui()};
+$('play').onclick=()=>{if(playing)return stop();playing=true;$('play').textContent='Berhenti';const from=T>=P.dur?0:T,t0=performance.now();
+ sounds=P.tracks.map(t=>{const a=new Audio(URL.createObjectURL(t.blob)),d=t.start-from,go=()=>a.play().catch(()=>{});if(d<0){a.currentTime=-d;go()}return{a,w:d>=0?setTimeout(go,d*1000):0}});
+ const step=now=>{if(!playing)return;const t=from+Math.max(0,now-t0)/1000;seek(Math.min(t,P.dur));t<P.dur?requestAnimationFrame(step):stop()};requestAnimationFrame(step)};
+let ff;
+$('mp4').onclick=async()=>{const say=s=>$('msg').textContent=s;if(playing)stop();$('mp4').disabled=true;const files=[];
+ try{if(!ff){say('Memuat FFmpeg (sekitar 30 MB)');const {FFmpeg}=await import('./vendor/ffmpeg/index.js'),f=new FFmpeg(),u=p=>new URL('./vendor/core/'+p,location.href).href;await f.load({coreURL:u('ffmpeg-core.js'),wasmURL:u('ffmpeg-core.wasm')});ff=f}
+  const fps=24,n=Math.round(P.dur*fps),put=async(name,blob)=>{await ff.writeFile(name,new Uint8Array(await blob.arrayBuffer()));files.push(name)};
+  for(let i=0;i<n;i++){draw(i/fps);await put(`f${String(i).padStart(5,'0')}.jpg`,await new Promise(ok=>cv.toBlob(ok,'image/jpeg',.92)));if(i%12===0)say(`Frame ${i}/${n}`)}
+  const args=['-framerate',''+fps,'-i','f%05d.jpg'],tr=P.tracks.filter(t=>t.start<P.dur);
+  for(let i=0;i<tr.length;i++){await put('a'+i,tr[i].blob);args.push('-i','a'+i)}
+  if(tr.length)args.push('-filter_complex',tr.map((t,i)=>`[${i+1}:a]adelay=${Math.round(t.start*1000)}:all=1,volume=${t.kind==='musik'?.35:1}[s${i}]`).join(';')+';'+tr.map((t,i)=>`[s${i}]`).join('')+`amix=inputs=${tr.length}:normalize=0[a]`,'-map','0:v','-map','[a]','-c:a','aac');
+  say('Menyandikan MP4');if(await ff.exec([...args,'-c:v','libx264','-preset','veryfast','-pix_fmt','yuv420p','-t',''+P.dur,'out.mp4']))throw Error('FFmpeg gagal');files.push('out.mp4');
+  down(new Blob([await ff.readFile('out.mp4')],{type:'video/mp4'}),`little-finds-${P.aspect.replace(':','x')}.mp4`);say('MP4 selesai')}
+ catch(e){say('Ekspor gagal: '+(e.message||e))}
+ finally{for(const f of files)await ff?.deleteFile(f).catch(()=>{});$('mp4').disabled=false;draw(T)}};
+function down(blob,name){const a=el('a',{href:URL.createObjectURL(blob),download:name});a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5000)}
+const url=b=>new Promise(ok=>{const r=new FileReader();r.onload=()=>ok(r.result);r.readAsDataURL(b)});
+$('bak').onclick=async()=>{const c={...P,logo:P.logo&&await url(P.logo)};for(const k of ['layers','tracks'])c[k]=await Promise.all(P[k].map(async o=>({...o,blob:await url(o.blob)})));down(new Blob([JSON.stringify(c)]),'animator-backup.json')};
+async function use(p){P=p;sel=P.cam;await load();seek(0);ui()}
+$('res').onchange=async e=>{try{const c=JSON.parse(await e.target.files[0].text()),back=async u=>(await fetch(u)).blob();if(!c.cam||!c.layers)throw 0;if(c.logo)c.logo=await back(c.logo);for(const o of [...c.layers,...c.tracks])o.blob=await back(o.blob);await use(c);save()}catch{alert('Backup tidak valid')}};
+$('undo').onclick=async()=>{const p=await idb('prev');if(p){await use(p);save()}else alert('Belum ada versi sebelumnya')};
+await use(await idb('now')||P);
+</script></html>
